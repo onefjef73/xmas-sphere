@@ -120,7 +120,7 @@ export class Music {
     this.root = 50; this.scale = 'major'; this.style = 'musicbox'; this.bpm = 76; this.energy = 0.3;
     this.barStep = 0; this.gstep = 0; this.next = 0; this.kicks = []; this.paint = { left: null, right: null };
     this.section = null; this.sectionBar = 0; this.forceNew = false; this.prevLead = 60; this.lastLead = ''; this.melt = 0; this.slowed = false;
-    this.carol = 'jingle'; this.chScale = 'major'; this.storm = 0; this.mad = 0;
+    this.carol = 'jingle'; this.chScale = 'major'; this.storm = 0; this.mad = 0; this.laughFree = 0;
   }
   r(a = 0, b = 1) { return a + (b - a) * Math.random(); }
   pick(arr) { return arr[Math.floor(Math.random() * arr.length)]; }
@@ -435,9 +435,15 @@ export class Music {
       if (s.lead2) this.lead(s.lead2, s, i, t, gs + 3, cd + 2, s.rate * 2, 0.6);
     }
     if (s.lead === 'hoho' || s.lead2 === 'hoho') { if (i === 0 && this.sectionBar % 2 === 1) this.hoho(t, this.deg(cd) - 12, s.kind === 'strange' || this.style === 'elfglitch'); }
-    // very late, Santa laughs from somewhere in the dark
-    else if (this.world === 11 && i === 0 && this.sectionBar % 2 === 1 && Math.random() < 0.8) this.hoho(t, this.deg(cd) - 24 + this.pick([0, 0, 7, 12]), Math.random() < 0.6);   // the Santas never stop laughing
-    else if (this.mad > 0.75 && i === 0 && this.sectionBar % 4 === 3 && Math.random() < 0.3) this.hoho(t, this.deg(cd) - 24, true);
+    // late in the night, a wrong Santa laughs: from the dark, from below, right at your ear.
+    // In the field of Santas they never stop.
+    if (i === 0 && t > this.laughFree) {
+      let kinds = null, p = 0;
+      if (this.world === 11) { kinds = ['choir', 'deep', 'whisper', 'slowdown', 'reverse', 'stutter', 'choir']; p = 0.6; }
+      else if (this.world === 7 && this.mad > 0.8) { kinds = ['deep', 'deep', 'slowdown', 'reverse', 'whisper']; p = 0.35; }   // something laughing down the chimney
+      else if (this.mad > 0.65) { kinds = ['deep', 'whisper', 'slowdown', 'reverse']; p = 0.12 + 0.2 * (this.mad - 0.65) / 0.35; }
+      if (kinds && Math.random() < p) { this.scaryHoho(t, this.pick(kinds)); this.laughFree = t + 3.5; }
+    }
     this.paintNotes(i, t, cd);
   }
   paintNotes(i, t, cd) {
@@ -571,6 +577,99 @@ export class Music {
   env(g, t, peak, a, d) { g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(peak, t + a); g.gain.exponentialRampToValueAtTime(0.0008, t + a + d); }
   noiseSrc(t, dur) { const s = this.ctx.createBufferSource(); s.buffer = this.noise; s.start(t, Math.random() * 1.5, dur + 0.05); return s; }
   dest(glitchy) { return glitchy ? this.gbus : this.bus; }
+
+  // ------------------------------------------------------- the scary ho ho hos
+  // one syllable of a wrong Santa: an aspirated 'h', then a growled 'o' that sags in pitch,
+  // with vocal fry (a fast flutter in the voice), a little distortion and a long reverb tail
+  santaSyllable(t, midi, dur, vol, o = {}) {
+    const c = this.ctx, pan = c.createStereoPanner(), out = c.createGain();
+    pan.pan.value = o.pan ?? 0; out.gain.value = 1;
+    out.connect(pan); pan.connect(this.mixIn); pan.connect(this.rev);
+    if (o.dry) { const dry = c.createGain(); dry.gain.value = 0.6; out.connect(dry).connect(this.mixIn); }
+    const f0 = mtof(midi), f1 = mtof(midi - (o.sag ?? 2));
+    // the 'h'
+    const hb = c.createBiquadFilter(), hg = c.createGain(); hb.type = 'bandpass'; hb.frequency.value = o.whisper ? 1400 : 900; hb.Q.value = 0.9;
+    this.env(hg, t, vol * (o.whisper ? 0.9 : 0.35), 0.01, 0.09); this.noiseSrc(t, 0.12).connect(hb).connect(hg).connect(out);
+    const tv = t + 0.05;
+    const voice = c.createGain();
+    if (o.whisper) {
+      // breath only: noise through the 'o' formants
+      const src = this.noiseSrc(tv, dur + 0.1); src.connect(voice);
+    } else {
+      const oscs = [];
+      for (const [type, det, lvl] of [['sawtooth', -7, 0.5], ['sawtooth', 8, 0.5], ['square', 0, 0.25]]) {
+        const osc = c.createOscillator(), og = c.createGain(); osc.type = type; osc.detune.value = det; og.gain.value = lvl;
+        osc.frequency.setValueAtTime(f0, tv); osc.frequency.exponentialRampToValueAtTime(f1, tv + dur);
+        osc.connect(og).connect(voice); osc.start(tv); osc.stop(tv + dur + 0.15); oscs.push(osc);
+      }
+      // vocal fry: the voice flutters ~30 times a second
+      if (o.fry) {
+        const lfo = c.createOscillator(), lg = c.createGain(), base = c.createGain(); lfo.type = 'square'; lfo.frequency.value = 28 + Math.random() * 10;
+        lg.gain.value = 0.5 * o.fry; base.gain.value = 1 - 0.5 * o.fry;
+        const vca = c.createGain(); vca.gain.value = 0; base.connect(vca.gain); lfo.connect(lg).connect(vca.gain);
+        const one = c.createConstantSource(); one.offset.value = 1; one.connect(base); one.start(tv); one.stop(tv + dur + 0.15);
+        lfo.start(tv); lfo.stop(tv + dur + 0.15);
+        const pre = voice; const v2 = c.createGain(); pre.connect(vca).connect(v2);
+        return this._santaOut(t, tv, dur, vol, v2, out, o);
+      }
+    }
+    return this._santaOut(t, tv, dur, vol, voice, out, o);
+  }
+  _santaOut(t, tv, dur, vol, voice, out, o) {
+    const c = this.ctx, g = c.createGain(), shift = o.formant ?? 1;
+    // the vowel 'o', its formants lowered for a bigger, wronger throat
+    const fm = c.createGain();
+    VOWELS.o.forEach((fr, k) => {
+      const bp = c.createBiquadFilter(), bg = c.createGain(); bp.type = 'bandpass'; bp.frequency.value = fr * shift; bp.Q.value = 7 + k * 3;
+      bg.gain.value = [1.2, 0.6, 0.25][k]; voice.connect(bp).connect(bg).connect(fm);
+    });
+    let last = fm;
+    if (o.dist) { const ws = c.createWaveShaper(), cv = new Float32Array(1024); for (let i = 0; i < 1024; i++) { const x = i / 511.5 - 1; cv[i] = Math.tanh(x * (1 + 4 * o.dist)); } ws.curve = cv; last = fm.connect(ws); }
+    // envelope: normal, or swelling backwards and cut dead
+    if (o.reverse) { g.gain.setValueAtTime(0.0001, tv); g.gain.exponentialRampToValueAtTime(vol, tv + dur); g.gain.linearRampToValueAtTime(0, tv + dur + 0.02); }
+    else { g.gain.setValueAtTime(0, tv); g.gain.linearRampToValueAtTime(vol, tv + 0.03); g.gain.setValueAtTime(vol * 0.9, tv + dur * 0.6); g.gain.linearRampToValueAtTime(0, tv + dur + 0.08); }
+    last.connect(g).connect(out);
+  }
+  // kinds: deep (a huge slow demon laugh), choir (a crowd of Santas out of sync), whisper (right at your ear),
+  // slowdown (a laugh that sags and slows like a dying tape), reverse (swells backwards and cuts), stutter (glitches, then cuts)
+  scaryHoho(t, kind) {
+    if (!this.ctx) return;
+    const low = 31 + ((this.root % 12) + 12) % 12 / 3;   // around G1–B1: far below any real voice
+    const side = Math.random() < 0.5 ? -1 : 1;
+    // the music drops away while he laughs, so the laugh lands in a sudden hush
+    const len = { deep: 2.0, choir: 1.4, whisper: 1.3, slowdown: 3.8, reverse: 1.9, stutter: 1.2 }[kind] || 2;
+    this.bus.gain.cancelScheduledValues(t); this.bus.gain.setTargetAtTime(0.28, t, 0.06); this.bus.gain.setTargetAtTime(0.75, t + len, 0.5);
+    const L = 2.6;   // laugh level
+    switch (kind) {
+      case 'deep':
+        for (let k = 0; k < 3; k++) this.santaSyllable(t + k * 0.62, low + 2 - k * 0.5, 0.42, 0.22 * L, { sag: 3, fry: 0.8, dist: 0.6, formant: 0.75, pan: 0 });
+        break;
+      case 'choir': {
+        const n = 5;
+        for (let v = 0; v < n; v++) {
+          const off = Math.random() * 0.25, pitch = low + 12 + [0, 1, 6, 13, -1][v], gap = 0.32 + Math.random() * 0.08, pan = -0.9 + 1.8 * v / (n - 1);
+          for (let k = 0; k < 3; k++) this.santaSyllable(t + off + k * gap, pitch - k * 0.4, 0.22, 0.08 * L, { sag: 1.5, fry: 0.4, dist: 0.3, formant: 0.9, pan });
+        }
+        break;
+      }
+      case 'whisper':
+        for (let k = 0; k < 3; k++) this.santaSyllable(t + k * 0.38, 60, 0.2, 0.16 * L, { whisper: true, pan: side * 0.95, dry: true, formant: 1.1 });
+        break;
+      case 'slowdown': {
+        let tt = t;
+        for (let k = 0; k < 6; k++) { const gap = 0.24 * Math.pow(1.32, k); this.santaSyllable(tt, low + 14 - k * 2.4, 0.16 * Math.pow(1.25, k), 0.15 * L * 1.7, { sag: 2 + k, fry: 0.3 + k * 0.1, dist: 0.4, formant: 1 - k * 0.05, pan: side * 0.5 }); tt += gap; }
+        break;
+      }
+      case 'reverse':
+        for (let k = 0; k < 3; k++) this.santaSyllable(t + k * 0.55, low + 7, 0.45, 0.16 * L * 2.2, { sag: -3, fry: 0.5, dist: 0.5, formant: 0.8, reverse: true, pan: side * 0.3 });
+        break;
+      case 'stutter': {
+        let tt = t;
+        for (let k = 0; k < 9; k++) { this.santaSyllable(tt, low + 12 + (k % 3), 0.07, 0.12 * L, { sag: 0.5, fry: 0.2, dist: 0.8, formant: 0.95, pan: side * (k % 2 ? 0.6 : -0.6) }); tt += 0.16 * Math.pow(0.86, k); }
+        break;
+      }
+    }
+  }
   // sleigh bells: a cluster of tiny inharmonic bells and a hiss of metal
   jingle(t, vol, pan, glitchy) {
     const c = this.ctx, g = c.createGain(), p = c.createStereoPanner();
@@ -874,7 +973,8 @@ export class Music {
     for (let x = 0; x < dur; x += 0.075 + Math.random() * 0.03) this.jingle(t + x, 0.06, 0);
     this.bus = keep;
     // jolly "ho ho ho" early on; later a low, broken laugh
-    this.hoho(t + dur * 0.42, this.root - 12 - (evil > 0.5 ? 5 : 0), evil > 0.5);
+    if (evil > 0.5) { this.scaryHoho(t + dur * 0.38, this.pick(['deep', 'slowdown', 'deep'])); this.laughFree = this.now() + 4; }
+    else this.hoho(t + dur * 0.42, this.root - 12, false);
   }
   slow(on) {
     this.slowed = on; if (!this.ctx) return;

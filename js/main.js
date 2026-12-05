@@ -1,6 +1,6 @@
 import * as THREE from 'three';
-import { Music, SCALE_NAMES } from './music.js?v=5';
-import * as SH from './shaders.js?v=5';
+import { Music, SCALE_NAMES } from './music.js?v=6';
+import * as SH from './shaders.js?v=6';
 
 const TAU = Math.PI * 2;
 const rand = (a = 0, b = 1) => a + (b - a) * Math.random();
